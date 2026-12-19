@@ -23,9 +23,10 @@ CACHE_SIZE_T CINT3c1e_drv(double *out, FINT *dims, CINTEnvVars *envs, CINTOpt *o
 CACHE_SIZE_T CINT3c1e_spinor_drv(double complex *out, FINT *dims, CINTEnvVars *envs, CINTOpt *opt,
                         double *cache, void (*f_e1_c2s)(), FINT int_type, FINT is_ssc);
 
-#define INT1E_TYPE_OVLP 0
-#define INT1E_TYPE_RINV 1
-#define INT1E_TYPE_NUC  2
+#define INT1E_TYPE_OVLP    0
+#define INT1E_TYPE_RINV    1
+#define INT1E_TYPE_NUC     2
+#define INT1E_TYPE_OVLP_TI 3
 
 CACHE_SIZE_T CINT1e_grids_spinor_drv(double complex *out, FINT *dims, CINTEnvVars *envs,
                              double *cache, void (*f_c2s)());

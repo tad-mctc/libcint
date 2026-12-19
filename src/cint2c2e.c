@@ -86,7 +86,9 @@ FINT CINT2c2e_loop_nopt(double *gctr, CINTEnvVars *envs, double *cache, FINT *em
         const FINT lenk = nf * nc * n_comp; // gctrk
         const FINT leni = nf * i_ctr * n_comp; // gctri
         const FINT len0 = nf * n_comp; // gout
-        const FINT len = leng + lenk + leni + len0;
+        const FINT len = leng + (n_comp > 1 ? lenk : 0)
+                              + (k_ctr > 1 ? leni : 0)
+                              + (i_ctr > 1 ? len0 : 0);
         double *g;
         MALLOC_INSTACK(g, len);
         double *g1 = g + leng;
@@ -193,7 +195,9 @@ FINT CINT2c2e_loop(double *gctr, CINTEnvVars *envs, double *cache, FINT *empty)
         const FINT lenk = nf * nc * n_comp; // gctrk
         const FINT leni = nf * i_ctr * n_comp; // gctri
         const FINT len0 = nf * n_comp; // gout
-        const FINT len = leng + lenk + leni + len0;
+        const FINT len = leng + (n_comp > 1 ? lenk : 0)
+                              + (k_ctr > 1 ? leni : 0)
+                              + (i_ctr > 1 ? len0 : 0);
         double *g;
         MALLOC_INSTACK(g, len);
         double *g1 = g + leng;

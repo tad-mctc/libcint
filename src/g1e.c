@@ -86,6 +86,22 @@ void CINTinit_int1e_EnvVars(CINTEnvVars *envs, FINT *ng, FINT *shls,
         assert(envs->nrys_roots < MXRYSROOTS);
 }
 
+void CINTinit_int1e_ipk_ti_EnvVars(CINTEnvVars *envs, FINT *ng, FINT *shls,
+                                   FINT *atm, FINT natm,
+                                   FINT *bas, FINT nbas, double *env)
+{
+        CINTinit_int1e_EnvVars(envs, ng, shls, atm, natm, bas, nbas, env);
+        const FINT order = ng[IINC];
+        const FINT j_inc = ng[JINC];
+        const FINT dli = envs->i_l + order + 1;
+        const FINT dlj = envs->j_l + j_inc + order + 1;
+        envs->g_stride_i = envs->nrys_roots;
+        envs->g_stride_j = envs->nrys_roots * dli;
+        envs->g_size     = envs->nrys_roots * dli * dlj;
+        envs->g_stride_k = envs->g_size;
+        envs->g_stride_l = envs->g_size;
+}
+
 void CINTg1e_index_xyz(FINT *idx, CINTEnvVars *envs)
 {
         const FINT i_l = envs->i_l;
@@ -122,65 +138,287 @@ void CINTg1e_index_xyz(FINT *idx, CINTEnvVars *envs)
 }
 
 
-FINT CINTg1e_ovlp(double *g, CINTEnvVars *envs)
+static void g1e_ovlp_2dvrr(double *g, CINTEnvVars *envs, FINT li_max, FINT lj_max)
 {
         double *gx = g;
         double *gy = g + envs->g_size;
         double *gz = g + envs->g_size * 2;
-        double aij = envs->ai[0] + envs->aj[0];
+        const double ai = envs->ai[0];
+        const double aj = envs->aj[0];
+        const double aij = ai + aj;
 
-        gx[0] = 1;
-        gy[0] = 1;
+        gx[0] = 1.0;
+        gy[0] = 1.0;
         gz[0] = envs->fac[0] * SQRTPI*M_PI / (aij * sqrt(aij));
 
-        FINT nmax = envs->li_ceil + envs->lj_ceil;
-        if (nmax == 0) {
-                return 1;
+        if (li_max == 0 && lj_max == 0) {
+                return;
         }
 
-        double *rij = envs->rij;
-        double *rirj = envs->rirj;
-        FINT lj, di, dj;
-        FINT i, j, n, ptr;
-        double *rx;
-        if (envs->li_ceil > envs->lj_ceil) {
-                // li = envs->li_ceil;
-                lj = envs->lj_ceil;
-                di = envs->g_stride_i;
-                dj = envs->g_stride_j;
-                rx = envs->ri;
+        const FINT di = envs->g_stride_i;
+        const FINT dj = envs->g_stride_j;
+        const double inv_aij = 1.0 / aij;
+        const double aij2 = 0.5 * inv_aij;
+        const double dr0 = envs->rj[0] - envs->ri[0];
+        const double dr1 = envs->rj[1] - envs->ri[1];
+        const double dr2 = envs->rj[2] - envs->ri[2];
+        const double wj = aj * inv_aij;
+        const double wi = -ai * inv_aij;
+        const double rpi0 = wj * dr0;
+        const double rpi1 = wj * dr1;
+        const double rpi2 = wj * dr2;
+        const double rpj0 = wi * dr0;
+        const double rpj1 = wi * dr1;
+        const double rpj2 = wi * dr2;
+
+        FINT i, j;
+        if (li_max > 0) {
+                gx[di] = rpi0 * gx[0];
+                gy[di] = rpi1 * gy[0];
+                gz[di] = rpi2 * gz[0];
+                for (i = 1; i < li_max; i++) {
+                        gx[(i+1)*di] = rpi0 * gx[i*di] + i * aij2 * gx[(i-1)*di];
+                        gy[(i+1)*di] = rpi1 * gy[i*di] + i * aij2 * gy[(i-1)*di];
+                        gz[(i+1)*di] = rpi2 * gz[i*di] + i * aij2 * gz[(i-1)*di];
+                }
+        }
+
+        for (j = 0; j < lj_max; j++) {
+                const FINT ptr = j * dj;
+                if (j == 0) {
+                        gx[ptr + dj] = rpj0 * gx[ptr];
+                        gy[ptr + dj] = rpj1 * gy[ptr];
+                        gz[ptr + dj] = rpj2 * gz[ptr];
+                        for (i = 1; i <= li_max; i++) {
+                                const FINT n = ptr + i * di;
+                                gx[n + dj] = rpj0 * gx[n] + i * aij2 * gx[n - di];
+                                gy[n + dj] = rpj1 * gy[n] + i * aij2 * gy[n - di];
+                                gz[n + dj] = rpj2 * gz[n] + i * aij2 * gz[n - di];
+                        }
+                } else {
+                        const double ja = j * aij2;
+                        gx[ptr + dj] = rpj0 * gx[ptr] + ja * gx[ptr - dj];
+                        gy[ptr + dj] = rpj1 * gy[ptr] + ja * gy[ptr - dj];
+                        gz[ptr + dj] = rpj2 * gz[ptr] + ja * gz[ptr - dj];
+                        for (i = 1; i <= li_max; i++) {
+                                const FINT n = ptr + i * di;
+                                const double ia = i * aij2;
+                                gx[n + dj] = rpj0 * gx[n] + ia * gx[n - di] + ja * gx[n - dj];
+                                gy[n + dj] = rpj1 * gy[n] + ia * gy[n - di] + ja * gy[n - dj];
+                                gz[n + dj] = rpj2 * gz[n] + ia * gz[n - di] + ja * gz[n - dj];
+                        }
+                }
+        }
+}
+
+FINT CINTg1e_ovlp(double *g, CINTEnvVars *envs)
+{
+        g1e_ovlp_2dvrr(g, envs, envs->li_ceil, envs->lj_ceil);
+        return 1;
+}
+
+/*
+ * Stable 1D bra-derivative tables gp[0..order] for translation-invariant
+ * ket-centered operators <nabla^m i | (r - R_j)^e | j> (ovlp, j, jj, jjj).
+ *
+ * Uses 2D Obara-Saika VRR (eliminating HRR (beta/alpha)^J cancellation and
+ * origin-shift cancellation in r_P - r_x) and shifts derivatives via the
+ * smaller exponent:
+ *   ai <= aj: bra shift  gp[m](i,J) = i * gp[m-1](i-1,J) - 2*ai * gp[m-1](i+1,J)
+ *   ai >  aj: ket shift  gp[m](i,J) = 2*aj * gp[m-1](i,J+1) - J * gp[m-1](i,J-1)
+ * via exact integration by parts on the ket product (x - R_j)^J exp(-aj (x - R_j)^2).
+ *
+ * NEVER call for non-translation-invariant operators (nuc, r0, r0r0, kin, ...).
+ */
+FINT CINTg1e_ovlp_ipk_ti(double *g, CINTEnvVars *envs, FINT order, FINT j_inc)
+{
+        const FINT g_size = envs->g_size;
+        const FINT di = envs->g_stride_i;
+        const FINT dj = envs->g_stride_j;
+        const FINT i_l = envs->i_l;
+        const FINT j_l_tot = envs->j_l + j_inc;
+        const double ai = envs->ai[0];
+        const double aj = envs->aj[0];
+        FINT m, i, j;
+
+        if (ai <= aj) {
+                g1e_ovlp_2dvrr(g, envs, i_l + order, j_l_tot);
+                const double ai2 = -2.0 * ai;
+                for (m = 1; m <= order; m++) {
+                        const FINT li = i_l + order - m;
+                        const double *src = g + (size_t)(m - 1) * g_size * 3;
+                        double *dst = g + (size_t)m * g_size * 3;
+                        const double *gx = src;
+                        const double *gy = src + g_size;
+                        const double *gz = src + g_size * 2;
+                        double *fx = dst;
+                        double *fy = dst + g_size;
+                        double *fz = dst + g_size * 2;
+                        for (j = 0; j <= j_l_tot; j++) {
+                                const FINT ptr = j * dj;
+                                fx[ptr] = ai2 * gx[ptr + di];
+                                fy[ptr] = ai2 * gy[ptr + di];
+                                fz[ptr] = ai2 * gz[ptr + di];
+                                for (i = 1; i <= li; i++) {
+                                        const FINT n = ptr + i * di;
+                                        fx[n] = i * gx[n - di] + ai2 * gx[n + di];
+                                        fy[n] = i * gy[n - di] + ai2 * gy[n + di];
+                                        fz[n] = i * gz[n - di] + ai2 * gz[n + di];
+                                }
+                        }
+                }
         } else {
-                // li = envs->lj_ceil;
-                lj = envs->li_ceil;
-                di = envs->g_stride_j;
-                dj = envs->g_stride_i;
-                rx = envs->rj;
-        }
-        double rijrx[3];
-        rijrx[0] = rij[0] - rx[0];
-        rijrx[1] = rij[1] - rx[1];
-        rijrx[2] = rij[2] - rx[2];
-
-        gx[di] = rijrx[0] * gx[0];
-        gy[di] = rijrx[1] * gy[0];
-        gz[di] = rijrx[2] * gz[0];
-
-        double aij2 = .5 / aij;
-        for (i = 1; i < nmax; i++) {
-                gx[(i+1)*di] = i * aij2 * gx[(i-1)*di] + rijrx[0] * gx[i*di];
-                gy[(i+1)*di] = i * aij2 * gy[(i-1)*di] + rijrx[1] * gy[i*di];
-                gz[(i+1)*di] = i * aij2 * gz[(i-1)*di] + rijrx[2] * gz[i*di];
-        }
-
-        for (j = 1; j <= lj; j++) {
-                ptr = dj * j;
-                for (i = 0, n = ptr; i <= nmax-j; i++, n+=di) {
-                        gx[n] = gx[n+di-dj] + rirj[0] * gx[n-dj];
-                        gy[n] = gy[n+di-dj] + rirj[1] * gy[n-dj];
-                        gz[n] = gz[n+di-dj] + rirj[2] * gz[n-dj];
+                g1e_ovlp_2dvrr(g, envs, i_l, j_l_tot + order);
+                const double aj2 = 2.0 * aj;
+                for (m = 1; m <= order; m++) {
+                        const FINT lj = j_l_tot + order - m;
+                        const double *src = g + (size_t)(m - 1) * g_size * 3;
+                        double *dst = g + (size_t)m * g_size * 3;
+                        const double *gx = src;
+                        const double *gy = src + g_size;
+                        const double *gz = src + g_size * 2;
+                        double *fx = dst;
+                        double *fy = dst + g_size;
+                        double *fz = dst + g_size * 2;
+                        for (i = 0; i <= i_l; i++) {
+                                const FINT n = i * di;
+                                fx[n] = aj2 * gx[n + dj];
+                                fy[n] = aj2 * gy[n + dj];
+                                fz[n] = aj2 * gz[n + dj];
+                        }
+                        for (j = 1; j <= lj; j++) {
+                                const FINT ptr = j * dj;
+                                for (i = 0; i <= i_l; i++) {
+                                        const FINT n = ptr + i * di;
+                                        fx[n] = aj2 * gx[n + dj] - j * gx[n - dj];
+                                        fy[n] = aj2 * gy[n + dj] - j * gy[n - dj];
+                                        fz[n] = aj2 * gz[n + dj] - j * gz[n - dj];
+                                }
+                        }
                 }
         }
         return 1;
+}
+
+void CINTgout1e_ipk_ti_full(double *gout, double *g, FINT *idx,
+                            CINTEnvVars *envs, FINT gout_empty,
+                            FINT order, FINT j_inc, double sign)
+{
+        static const int SYM_COUNT[5] = {1, 3, 6, 10, 15};
+        static const int POW3[5] = {1, 3, 9, 27, 81};
+        static const int SYM_1[3][3] = {
+                {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+        };
+        static const int SYM_2[6][3] = {
+                {2, 0, 0}, {1, 1, 0}, {1, 0, 1}, {0, 2, 0}, {0, 1, 1}, {0, 0, 2},
+        };
+        static const int SYM_3[10][3] = {
+                {3, 0, 0}, {2, 1, 0}, {2, 0, 1}, {1, 2, 0}, {1, 1, 1},
+                {1, 0, 2}, {0, 3, 0}, {0, 2, 1}, {0, 1, 2}, {0, 0, 3},
+        };
+        static const int SYM_4[15][3] = {
+                {4, 0, 0}, {3, 1, 0}, {3, 0, 1}, {2, 2, 0}, {2, 1, 1},
+                {2, 0, 2}, {1, 3, 0}, {1, 2, 1}, {1, 1, 2}, {1, 0, 3},
+                {0, 4, 0}, {0, 3, 1}, {0, 2, 2}, {0, 1, 3}, {0, 0, 4},
+        };
+        static const int FLAT_TO_SYM_1[3] = {0, 1, 2};
+        static const int FLAT_TO_SYM_2[9] = {0, 1, 2, 1, 3, 4, 2, 4, 5};
+        static const int FLAT_TO_SYM_3[27] = {
+                0, 1, 2, 1, 3, 4, 2, 4, 5,
+                1, 3, 4, 3, 6, 7, 4, 7, 8,
+                2, 4, 5, 4, 7, 8, 5, 8, 9,
+        };
+        static const int FLAT_TO_SYM_4[81] = {
+                0, 1, 2, 1, 3, 4, 2, 4, 5,
+                1, 3, 4, 3, 6, 7, 4, 7, 8,
+                2, 4, 5, 4, 7, 8, 5, 8, 9,
+                1, 3, 4, 3, 6, 7, 4, 7, 8,
+                3, 6, 7, 6, 10, 11, 7, 11, 12,
+                4, 7, 8, 7, 11, 12, 8, 12, 13,
+                2, 4, 5, 4, 7, 8, 5, 8, 9,
+                4, 7, 8, 7, 11, 12, 8, 12, 13,
+                5, 8, 9, 8, 12, 13, 9, 13, 14,
+        };
+        static const int SH_0[1][3] = {{0, 0, 0}};
+        static const int SH_1[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        static const int SH_2[6][3] = {
+                {2, 0, 0}, {1, 1, 0}, {1, 0, 1}, {0, 2, 0}, {0, 1, 1}, {0, 0, 2},
+        };
+        static const int CMAP_0[1] = {0};
+        static const int CMAP_1[3] = {0, 1, 2};
+        static const int CMAP_2[9] = {0, 1, 2, 1, 3, 4, 2, 4, 5};
+        static const int COP_U[3] = {1, 3, 6};
+        static const int COP_F[3] = {1, 3, 9};
+
+        CINTg1e_ovlp_ipk_ti(g, envs, order, j_inc);
+
+        const FINT nf = envs->nf;
+        const FINT g_size = envs->g_size;
+        const FINT sj = envs->g_stride_j;
+        const int nsym = SYM_COUNT[order];
+        const int nd_full = POW3[order];
+        const int cop_u = COP_U[j_inc];
+        const int cop_f = COP_F[j_inc];
+        const int ncomp = nd_full * cop_f;
+
+        const int (*sym)[3];
+        const int *d_map;
+        switch (order) {
+        case 1: sym = SYM_1; d_map = FLAT_TO_SYM_1; break;
+        case 2: sym = SYM_2; d_map = FLAT_TO_SYM_2; break;
+        case 3: sym = SYM_3; d_map = FLAT_TO_SYM_3; break;
+        default: sym = SYM_4; d_map = FLAT_TO_SYM_4; break;
+        }
+
+        const int (*sh)[3];
+        const int *c_map;
+        switch (j_inc) {
+        case 0: sh = SH_0; c_map = CMAP_0; break;
+        case 1: sh = SH_1; c_map = CMAP_1; break;
+        default: sh = SH_2; c_map = CMAP_2; break;
+        }
+
+        const double *gp[5];
+        int m;
+        for (m = 0; m <= order; m++) {
+                gp[m] = g + (size_t)m * g_size * 3;
+        }
+
+        double sym_vals[15 * 6];
+        FINT n;
+        for (n = 0; n < nf; n++) {
+                const FINT ix = idx[0 + n * 3];
+                const FINT iy = idx[1 + n * 3];
+                const FINT iz = idx[2 + n * 3];
+                int s, cu, df, cf;
+                for (s = 0; s < nsym; s++) {
+                        const double *gx = gp[sym[s][0]];
+                        const double *gy = gp[sym[s][1]];
+                        const double *gz = gp[sym[s][2]];
+                        for (cu = 0; cu < cop_u; cu++) {
+                                sym_vals[s * cop_u + cu] = sign
+                                        * gx[ix + sh[cu][0] * sj]
+                                        * gy[iy + sh[cu][1] * sj]
+                                        * gz[iz + sh[cu][2] * sj];
+                        }
+                }
+                double *dst = gout + (size_t)n * ncomp;
+                if (gout_empty) {
+                        for (df = 0; df < nd_full; df++) {
+                                const double *sv = sym_vals + d_map[df] * cop_u;
+                                for (cf = 0; cf < cop_f; cf++) {
+                                        dst[df * cop_f + cf] = sv[c_map[cf]];
+                                }
+                        }
+                } else {
+                        for (df = 0; df < nd_full; df++) {
+                                const double *sv = sym_vals + d_map[df] * cop_u;
+                                for (cf = 0; cf < cop_f; cf++) {
+                                        dst[df * cop_f + cf] += sv[c_map[cf]];
+                                }
+                        }
+                }
+        }
 }
 
 /*

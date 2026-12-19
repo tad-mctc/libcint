@@ -7,12 +7,20 @@
 
 void CINTinit_int1e_EnvVars(CINTEnvVars *envs, FINT *ng, FINT *shls,
                             FINT *atm, FINT natm, FINT *bas, FINT nbas, double *env);
+void CINTinit_int1e_ipk_ti_EnvVars(CINTEnvVars *envs, FINT *ng, FINT *shls,
+                                   FINT *atm, FINT natm, FINT *bas, FINT nbas, double *env);
 void CINTinit_int3c1e_EnvVars(CINTEnvVars *envs, FINT *ng, FINT *shls,
                               FINT *atm, FINT natm, FINT *bas, FINT nbas, double *env);
 
 void CINTg1e_index_xyz(FINT *idx, CINTEnvVars *envs);
 
 FINT CINTg1e_ovlp(double *g, CINTEnvVars *envs);
+
+FINT CINTg1e_ovlp_ipk_ti(double *g, CINTEnvVars *envs, FINT order, FINT j_inc);
+
+void CINTgout1e_ipk_ti_full(double *gout, double *g, FINT *idx,
+                            CINTEnvVars *envs, FINT gout_empty,
+                            FINT order, FINT j_inc, double sign);
 
 FINT CINTg1e_nuc(double *g, CINTEnvVars *envs, FINT nuc_id);
 

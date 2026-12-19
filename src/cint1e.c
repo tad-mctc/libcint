@@ -93,7 +93,9 @@ FINT CINT1e_loop(double *gctr, CINTEnvVars *envs, double *cache, FINT int1e_type
         const FINT lenj = envs->nf * nc * n_comp; // gctrj
         const FINT leni = envs->nf * i_ctr * n_comp; // gctri
         const FINT len0 = envs->nf * n_comp; // gout
-        const FINT len = leng + lenj + leni + len0;
+        const FINT len = leng + (n_comp > 1 ? lenj : 0)
+                              + (j_ctr > 1 ? leni : 0)
+                              + (i_ctr > 1 ? len0 : 0);
         double *g, *gout, *gctri, *gctrj;
         MALLOC_INSTACK(g, len);  // must be allocated last in this function
         double *g1 = g + leng;
@@ -170,14 +172,17 @@ CACHE_SIZE_T int1e_cache_size(CINTEnvVars *envs)
         FINT nc = envs->nf * x_ctr[0] * x_ctr[1];
         FINT n_comp = envs->ncomp_e1 * envs->ncomp_tensor;
         FINT leng = envs->g_size*3*((1<<envs->gbits)+1);
-        FINT lenj = envs->nf * nc * n_comp;
+        FINT lenj = nc * n_comp;
         FINT leni = envs->nf * x_ctr[0] * n_comp;
         FINT len0 = envs->nf*n_comp;
+        FINT len = leng + (n_comp > 1 ? lenj : 0)
+                        + (x_ctr[1] > 1 ? leni : 0)
+                        + (x_ctr[0] > 1 ? len0 : 0);
         FINT pdata_size = (i_prim*j_prim * 5
                            + i_prim * x_ctr[0]
                            + j_prim * x_ctr[1]
                            +(i_prim+j_prim)*2 + envs->nf*3);
-        FINT cache_size = MAX(nc*n_comp + leng+lenj+leni+len0 + pdata_size,
+        FINT cache_size = MAX(nc*n_comp + len + pdata_size,
                              nc*n_comp + envs->nf*8*OF_CMPLX);
         return cache_size;
 }
@@ -294,11 +299,14 @@ static void make_g1e_gout(double *gout, double *g, FINT *idx,
                 CINTg1e_nuc(g, envs, -1);
                 (*envs->f_gout)(gout, g, idx, envs, empty);
                 break;
-        case 2:
+        case INT1E_TYPE_NUC:
                 for (ia = 0; ia < envs->natm; ia++) {
                         CINTg1e_nuc(g, envs, ia);
                         (*envs->f_gout)(gout, g, idx, envs, (empty && ia == 0));
                 }
+                break;
+        case INT1E_TYPE_OVLP_TI:
+                (*envs->f_gout)(gout, g, idx, envs, empty);
                 break;
         }
 }
